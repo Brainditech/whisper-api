@@ -11,8 +11,3 @@ service_account.json
 .env
 .env.*
 !.env.example
-# Test files and logs
-test.py
-test_*.py
-*.log
-build_log.txt
