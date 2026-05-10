@@ -17,11 +17,13 @@ def _fmt_timestamp(seconds: float, comma: bool = False) -> str:
 
 def to_srt(segments: Iterable[Mapping]) -> str:
     lines = []
-    for i, s in enumerate(segments, 1):
+    index = 0
+    for s in segments:
         text = (s.get("text") or "").strip()
         if not text:
             continue
-        lines.append(str(i))
+        index += 1
+        lines.append(str(index))
         lines.append(
             f"{_fmt_timestamp(s.get('start', 0.0), comma=True)} --> "
             f"{_fmt_timestamp(s.get('end', 0.0), comma=True)}"

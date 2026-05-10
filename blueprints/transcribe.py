@@ -31,6 +31,23 @@ transcribe_bp = Blueprint("transcribe", __name__)
 
 _BOOL_TRUE = {"1", "true", "yes", "on"}
 
+# (mimetype, filename suffix) per response_format
+_TEXTUAL_FORMATS = {
+    "text": ("text/plain; charset=utf-8", "transcription.txt"),
+    "srt": ("application/x-subrip; charset=utf-8", "transcription.srt"),
+    "vtt": ("text/vtt; charset=utf-8", "transcription.vtt"),
+}
+
+
+def _textual_response(body: str, fmt: str) -> Response:
+    mimetype, filename = _TEXTUAL_FORMATS[fmt]
+    return Response(
+        body,
+        mimetype=mimetype,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 ALLOWED_MIME_PREFIXES = ("audio/", "video/")
 # Octet-stream is allowed because faster-whisper feeds the file to ffmpeg,
 # which sniffs the format itself; we still verify it is not a script/exe.
@@ -193,11 +210,11 @@ def _format_response(result: dict, fmt: str, metadata):
             }
         )
     if fmt == "text":
-        return Response(to_plaintext(segments), mimetype="text/plain; charset=utf-8")
+        return _textual_response(to_plaintext(segments), "text")
     if fmt == "srt":
-        return Response(to_srt(segments), mimetype="application/x-subrip; charset=utf-8")
+        return _textual_response(to_srt(segments), "srt")
     if fmt == "vtt":
-        return Response(to_vtt(segments), mimetype="text/vtt; charset=utf-8")
+        return _textual_response(to_vtt(segments), "vtt")
     return jsonify({"error": "unknown response_format"}), 400
 
 
@@ -384,11 +401,11 @@ def job_status(job_id: str):
     ):
         segs = job.result["segments"]
         if fmt == "text":
-            return Response(to_plaintext(segs), mimetype="text/plain; charset=utf-8")
+            return _textual_response(to_plaintext(segs), "text")
         if fmt == "srt":
-            return Response(to_srt(segs), mimetype="application/x-subrip; charset=utf-8")
+            return _textual_response(to_srt(segs), "srt")
         if fmt == "vtt":
-            return Response(to_vtt(segs), mimetype="text/vtt; charset=utf-8")
+            return _textual_response(to_vtt(segs), "vtt")
     return jsonify(job.to_dict())
 
 
