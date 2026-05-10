@@ -13,7 +13,9 @@ from __future__ import annotations
 import json as _json
 import logging
 import os
+import re
 import tempfile
+import threading
 import uuid
 from typing import Any, Optional
 
@@ -58,13 +60,21 @@ ALLOWED_EXTRA_MIME = {
 }
 
 _job_queue: Optional[JobQueue] = None
+_job_queue_lock = threading.Lock()
+
+# Match the JobQueue's uuid4().hex output: exactly 32 lowercase hex chars.
+_JOB_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 
 
 def get_job_queue() -> JobQueue:
     global _job_queue
+    # Double-checked locking: serialise cold-start so concurrent first
+    # requests cannot create two queues with two sets of worker threads.
     if _job_queue is None:
-        workers = int(os.environ.get("WHISPER_ASYNC_WORKERS", "1"))
-        _job_queue = JobQueue(workers=workers)
+        with _job_queue_lock:
+            if _job_queue is None:
+                workers = int(os.environ.get("WHISPER_ASYNC_WORKERS", "1"))
+                _job_queue = JobQueue(workers=workers)
     return _job_queue
 
 
@@ -387,6 +397,10 @@ def transcribe_async():
 @transcribe_bp.route("/jobs/<job_id>", methods=["GET"])
 @require_api_key
 def job_status(job_id: str):
+    if not _JOB_ID_RE.match(job_id):
+        # Reject malformed ids before touching the queue. Same 404 as
+        # a real miss so the endpoint stays a non-enumeration oracle.
+        return jsonify({"error": "not found"}), 404
     job = get_job_queue().get(job_id)
     if not job:
         # Always 404 on miss; never reveal whether the id ever existed.

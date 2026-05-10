@@ -66,7 +66,7 @@ Key ones:
 | Var | Default | Notes |
 |-----|---------|-------|
 | `API_KEY` | — | **Required.** Long random string. All protected endpoints reject requests without it. |
-| `WHISPER_MODEL` | `large-v3` | Or `large-v3-turbo`, `medium`, `small`, `distil-large-v3`, ... |
+| `WHISPER_MODEL` | `large-v3-turbo` | Or `large-v3` (best quality), `medium`, `small`, `distil-large-v3`, ... |
 | `WHISPER_DEVICE` | `auto` | `cuda` / `cpu` / `auto` |
 | `WHISPER_COMPUTE_TYPE` | `auto` | `float16` (GPU) / `int8` (CPU) / `int8_float16` |
 | `WHISPER_DOWNLOAD_ROOT` | `/models` | Persist model cache via a volume |

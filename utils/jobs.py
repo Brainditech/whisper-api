@@ -96,9 +96,11 @@ class JobQueue:
                 job.result = result
                 job.status = "done"
                 job.progress = 1.0
-            except Exception as e:
+            except Exception:
+                # Log full details server-side; expose only a generic
+                # message to API clients via to_dict() / GET /jobs/<id>.
                 logger.exception("Job %s failed", job.id)
-                job.error = str(e)
+                job.error = "job failed"
                 job.status = "error"
             finally:
                 job.finished_at = time.time()

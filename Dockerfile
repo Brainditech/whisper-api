@@ -3,7 +3,7 @@ FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    WHISPER_MODEL=large-v3 \
+    WHISPER_MODEL=large-v3-turbo \
     WHISPER_DEVICE=auto \
     WHISPER_COMPUTE_TYPE=auto \
     WHISPER_DOWNLOAD_ROOT=/models \

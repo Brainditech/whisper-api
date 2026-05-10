@@ -144,8 +144,10 @@ class WhisperService:
             cpu_threads=self.cpu_threads,
             num_workers=self.num_workers,
         )
-        self._last_info: Optional[TranscribeInfo] = None
-        self._info_lock = threading.Lock()
+        # Per-thread last_info: each Waitress / async-worker thread has
+        # its own slot, so concurrent transcriptions never read each
+        # other's language / duration metadata.
+        self._tls = threading.local()
         self._batched_pipeline: Optional[Any] = None
         self._batched_lock = threading.Lock()
         logger.info("Whisper model loaded.")
@@ -174,8 +176,7 @@ class WhisperService:
 
     @property
     def last_info(self) -> Optional[TranscribeInfo]:
-        with self._info_lock:
-            return self._last_info
+        return getattr(self._tls, "last_info", None)
 
     def _build_kwargs(self, opts: TranscribeOptions) -> dict:
         vad_parameters = None
@@ -228,13 +229,12 @@ class WhisperService:
                 )
 
         segments, info = engine.transcribe(filepath, **kwargs)
-        with self._info_lock:
-            self._last_info = TranscribeInfo(
-                language=getattr(info, "language", None),
-                language_probability=getattr(info, "language_probability", None),
-                duration=getattr(info, "duration", None),
-                duration_after_vad=getattr(info, "duration_after_vad", None),
-            )
+        self._tls.last_info = TranscribeInfo(
+            language=getattr(info, "language", None),
+            language_probability=getattr(info, "language_probability", None),
+            duration=getattr(info, "duration", None),
+            duration_after_vad=getattr(info, "duration_after_vad", None),
+        )
         for seg in segments:
             words = None
             if opts.word_timestamps and getattr(seg, "words", None):
