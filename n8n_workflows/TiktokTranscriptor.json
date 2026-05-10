@@ -118,11 +118,20 @@
           ]
         },
         "contentType": "multipart-form-data",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.WHISPER_API_KEY }}"
+            }
+          ]
+        },
         "method": "POST",
         "options": {
           "timeout": 300000
         },
         "sendBody": true,
+        "sendHeaders": true,
         "url": "http://host.docker.internal:8000/transcribe"
       },
       "position": [360, 0],

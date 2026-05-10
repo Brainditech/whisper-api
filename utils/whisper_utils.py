@@ -106,6 +106,7 @@ class WhisperService:
     """Lazy-loaded singleton around `faster_whisper.WhisperModel`."""
 
     _instance: Optional["WhisperService"] = None
+    _instance_lock: threading.Lock = threading.Lock()
 
     def __init__(
         self,
@@ -162,8 +163,13 @@ class WhisperService:
 
     @classmethod
     def instance(cls) -> "WhisperService":
+        # Double-checked locking: avoid the lock on the hot path, but
+        # serialise the cold-start path so concurrent first requests can
+        # never load the model (and pin GPU memory) twice.
         if cls._instance is None:
-            cls._instance = cls()
+            with cls._instance_lock:
+                if cls._instance is None:
+                    cls._instance = cls()
         return cls._instance
 
     @property
