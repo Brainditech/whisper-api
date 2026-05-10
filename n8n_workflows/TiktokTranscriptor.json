@@ -90,7 +90,7 @@
           ]
         },
         "options": {
-          "allowUnauthorizedCerts": true,
+          "allowUnauthorizedCerts": false,
           "response": {
             "response": {
               "responseFormat": "file"

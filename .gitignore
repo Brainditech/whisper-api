@@ -1,9 +1,16 @@
 venv/
+.venv/
 __pycache__/
 *.pyc
+*.pyo
 *.mp3
 *.mp4
+*.wav
+*.m4a
 service_account.json
+.env
+.env.*
+!.env.example
 # Test files and logs
 test.py
 test_*.py
