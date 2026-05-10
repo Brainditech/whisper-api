@@ -7,10 +7,11 @@ ENV DEBIAN_FRONTEND=noninteractive \
     WHISPER_DEVICE=auto \
     WHISPER_COMPUTE_TYPE=auto \
     WHISPER_DOWNLOAD_ROOT=/models \
-    WHISPER_PRELOAD=1
+    WHISPER_PRELOAD=0
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        ffmpeg python3 python3-pip ca-certificates curl \
+RUN apt-get update && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends \
+        ffmpeg python3 python3-pip ca-certificates curl libmagic1 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN ln -sf /usr/bin/python3 /usr/bin/python && ln -sf /usr/bin/pip3 /usr/bin/pip
@@ -22,12 +23,18 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 
 COPY . .
 
-RUN mkdir -p /models
+RUN groupadd -r whisper \
+    && useradd -r -g whisper -d /app -s /sbin/nologin whisper \
+    && mkdir -p /models \
+    && chown -R whisper:whisper /app /models
+
 VOLUME ["/models"]
+
+USER whisper
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=10s --start-period=300s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=600s --retries=3 \
   CMD curl -fsS http://localhost:8000/health || exit 1
 
 CMD ["python", "app.py"]
