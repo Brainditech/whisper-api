@@ -13,10 +13,16 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from dataclasses import asdict, dataclass
 from typing import Any, Iterator, List, Optional
 
 from faster_whisper import WhisperModel
+
+try:  # Available in faster-whisper >= 1.1
+    from faster_whisper import BatchedInferencePipeline  # type: ignore
+except ImportError:  # pragma: no cover
+    BatchedInferencePipeline = None  # type: ignore
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +68,8 @@ class TranscribeOptions:
     temperature: float = 0.0
     vad_filter: bool = True
     vad_min_silence_ms: int = 500
+    # Padding around detected speech (ms). Avoids clipping word boundaries.
+    vad_speech_pad_ms: int = 100
     word_timestamps: bool = False
     initial_prompt: Optional[str] = None
     # KEY: False prevents Whisper's long-audio hallucination loops.
@@ -69,6 +77,9 @@ class TranscribeOptions:
     no_speech_threshold: float = 0.6
     compression_ratio_threshold: float = 2.4
     log_prob_threshold: float = -1.0
+    # Use BatchedInferencePipeline (faster-whisper >= 1.1) for ~6-8× throughput.
+    batched: bool = False
+    batch_size: int = 8
 
 
 @dataclass
@@ -133,7 +144,21 @@ class WhisperService:
             num_workers=self.num_workers,
         )
         self._last_info: Optional[TranscribeInfo] = None
+        self._info_lock = threading.Lock()
+        self._batched_pipeline: Optional[Any] = None
+        self._batched_lock = threading.Lock()
         logger.info("Whisper model loaded.")
+
+    def _get_batched_pipeline(self) -> Optional[Any]:
+        if BatchedInferencePipeline is None:
+            return None
+        if self._batched_pipeline is not None:
+            return self._batched_pipeline
+        with self._batched_lock:
+            if self._batched_pipeline is None:
+                self._batched_pipeline = BatchedInferencePipeline(model=self.model)
+                logger.info("BatchedInferencePipeline initialised.")
+            return self._batched_pipeline
 
     @classmethod
     def instance(cls) -> "WhisperService":
@@ -143,12 +168,16 @@ class WhisperService:
 
     @property
     def last_info(self) -> Optional[TranscribeInfo]:
-        return self._last_info
+        with self._info_lock:
+            return self._last_info
 
     def _build_kwargs(self, opts: TranscribeOptions) -> dict:
         vad_parameters = None
         if opts.vad_filter:
-            vad_parameters = {"min_silence_duration_ms": opts.vad_min_silence_ms}
+            vad_parameters = {
+                "min_silence_duration_ms": opts.vad_min_silence_ms,
+                "speech_pad_ms": opts.vad_speech_pad_ms,
+            }
 
         # Temperature fallback ladder (Whisper paper default). Triggered
         # when the primary decoding fails the compression/logprob checks.
@@ -177,15 +206,29 @@ class WhisperService:
     ) -> Iterator[Segment]:
         opts = options or TranscribeOptions()
         if not os.path.exists(filepath):
-            raise FileNotFoundError(f"File not found: {filepath}")
+            raise FileNotFoundError("input file not found")
 
-        segments, info = self.model.transcribe(filepath, **self._build_kwargs(opts))
-        self._last_info = TranscribeInfo(
-            language=getattr(info, "language", None),
-            language_probability=getattr(info, "language_probability", None),
-            duration=getattr(info, "duration", None),
-            duration_after_vad=getattr(info, "duration_after_vad", None),
-        )
+        kwargs = self._build_kwargs(opts)
+        engine: Any = self.model
+        if opts.batched:
+            pipeline = self._get_batched_pipeline()
+            if pipeline is not None:
+                engine = pipeline
+                kwargs["batch_size"] = opts.batch_size
+            else:
+                logger.warning(
+                    "Batched inference requested but BatchedInferencePipeline "
+                    "is unavailable; falling back to single-pass."
+                )
+
+        segments, info = engine.transcribe(filepath, **kwargs)
+        with self._info_lock:
+            self._last_info = TranscribeInfo(
+                language=getattr(info, "language", None),
+                language_probability=getattr(info, "language_probability", None),
+                duration=getattr(info, "duration", None),
+                duration_after_vad=getattr(info, "duration_after_vad", None),
+            )
         for seg in segments:
             words = None
             if opts.word_timestamps and getattr(seg, "words", None):
@@ -213,7 +256,7 @@ class WhisperService:
         self, filepath: str, options: Optional[TranscribeOptions] = None
     ) -> dict:
         collected: List[Segment] = list(self.transcribe_iter(filepath, options))
-        info = self._last_info
+        info = self.last_info
         text = "".join(s.text for s in collected).strip()
         return {
             "text": text,
