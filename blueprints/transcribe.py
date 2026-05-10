@@ -6,7 +6,6 @@ POST /transcribe          → synchronous JSON / text / srt / vtt response
 POST /transcribe/stream   → NDJSON stream of segments as they're produced
 POST /transcribe/async    → enqueue, returns {job_id}
 GET  /jobs/<id>           → job status / result (supports response_format)
-GET  /jobs                → list known jobs
 GET  /health              → liveness + model info
 """
 from __future__ import annotations
@@ -15,13 +14,15 @@ import json as _json
 import logging
 import os
 import tempfile
+import uuid
 from typing import Any, Optional
 
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 
+from utils.auth import require_api_key
 from utils.formatters import to_plaintext, to_srt, to_vtt
 from utils.jobs import JobQueue
-from utils.media import download_to_temp, safe_remove
+from utils.media import MediaURLRefused, TEMP_PREFIX, download_to_temp, safe_remove
 from utils.whisper_utils import TranscribeOptions, WhisperService
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,15 @@ logger = logging.getLogger(__name__)
 transcribe_bp = Blueprint("transcribe", __name__)
 
 _BOOL_TRUE = {"1", "true", "yes", "on"}
+
+ALLOWED_MIME_PREFIXES = ("audio/", "video/")
+# Octet-stream is allowed because faster-whisper feeds the file to ffmpeg,
+# which sniffs the format itself; we still verify it is not a script/exe.
+ALLOWED_EXTRA_MIME = {
+    "application/octet-stream",
+    "application/ogg",
+    "application/x-matroska",
+}
 
 _job_queue: Optional[JobQueue] = None
 
@@ -88,6 +98,7 @@ def _parse_options(payload: dict) -> TranscribeOptions:
         temperature=_opt(payload, "temperature", 0.0, float),
         vad_filter=_parse_bool(payload.get("vad_filter"), True),
         vad_min_silence_ms=_opt(payload, "vad_min_silence_ms", 500, int),
+        vad_speech_pad_ms=_opt(payload, "vad_speech_pad_ms", 100, int),
         word_timestamps=_parse_bool(payload.get("word_timestamps"), False),
         initial_prompt=_opt(payload, "initial_prompt"),
         condition_on_previous_text=_parse_bool(
@@ -98,16 +109,61 @@ def _parse_options(payload: dict) -> TranscribeOptions:
             payload, "compression_ratio_threshold", 2.4, float
         ),
         log_prob_threshold=_opt(payload, "log_prob_threshold", -1.0, float),
+        batched=_parse_bool(
+            payload.get("batched"),
+            os.environ.get("WHISPER_BATCHED", "0").strip().lower() in _BOOL_TRUE,
+        ),
+        batch_size=_opt(payload, "batch_size", 8, int),
     )
+
+
+def _validate_media_type(filepath: str) -> None:
+    """Reject files that are clearly not audio/video.
+
+    Best-effort: relies on libmagic when available, otherwise no-ops so the
+    server never falsely 415s when the optional dep is missing.
+    """
+    try:
+        import magic  # type: ignore
+    except Exception:
+        return
+    try:
+        m = magic.Magic(mime=True)
+        mime = (m.from_file(filepath) or "").lower()
+    except Exception:
+        return
+    if any(mime.startswith(p) for p in ALLOWED_MIME_PREFIXES):
+        return
+    if mime in ALLOWED_EXTRA_MIME:
+        return
+    logger.warning("Refused upload with MIME type %s", mime)
+    raise UnsupportedMediaType("unsupported media type")
+
+
+class UnsupportedMediaType(Exception):
+    """Raised when the uploaded file is not audio/video."""
+
+
+def _new_temp_path(suffix: str = ".bin") -> str:
+    fd, tmp_filepath = tempfile.mkstemp(
+        suffix=suffix, prefix=f"{TEMP_PREFIX}{uuid.uuid4().hex}_"
+    )
+    os.close(fd)
+    return tmp_filepath
 
 
 def _prepare_input_file(payload: dict) -> str:
     if "file" in request.files:
         f = request.files["file"]
-        suffix = os.path.splitext(f.filename or "")[1] or ".bin"
-        fd, tmp_filepath = tempfile.mkstemp(suffix=suffix)
-        os.close(fd)
+        # Ignore the client-supplied filename: we generate our own UUID name
+        # in the temp dir. Detect the real type via libmagic after save.
+        tmp_filepath = _new_temp_path()
         f.save(tmp_filepath)
+        try:
+            _validate_media_type(tmp_filepath)
+        except UnsupportedMediaType:
+            safe_remove(tmp_filepath)
+            raise
         logger.info("Saved upload to %s", tmp_filepath)
         return tmp_filepath
 
@@ -115,9 +171,7 @@ def _prepare_input_file(payload: dict) -> str:
     if url:
         return download_to_temp(url)
 
-    raise ValueError(
-        "No file or URL provided. Send multipart 'file' or JSON body with 'media_url'."
-    )
+    raise ValueError("no file or media_url provided")
 
 
 def _format_response(result: dict, fmt: str, metadata):
@@ -144,12 +198,13 @@ def _format_response(result: dict, fmt: str, metadata):
         return Response(to_srt(segments), mimetype="application/x-subrip; charset=utf-8")
     if fmt == "vtt":
         return Response(to_vtt(segments), mimetype="text/vtt; charset=utf-8")
-    return jsonify({"error": f"Unknown response_format '{fmt}'"}), 400
+    return jsonify({"error": "unknown response_format"}), 400
 
 
 # --- routes ----------------------------------------------------------------
 
 @transcribe_bp.route("/transcribe", methods=["POST"])
+@require_api_key
 def transcribe():
     tmp_filepath = None
     try:
@@ -160,9 +215,9 @@ def transcribe():
         tmp_filepath = _prepare_input_file(payload)
 
         logger.info(
-            "Sync transcription start (lang=%s, vad=%s, cond_prev=%s, beam=%d)",
+            "Sync transcription start (lang=%s, vad=%s, cond_prev=%s, beam=%d, batched=%s)",
             options.language, options.vad_filter,
-            options.condition_on_previous_text, options.beam_size,
+            options.condition_on_previous_text, options.beam_size, options.batched,
         )
         result = WhisperService.instance().transcribe(tmp_filepath, options)
         logger.info(
@@ -172,18 +227,25 @@ def transcribe():
         )
         return _format_response(result, response_format, metadata)
 
+    except MediaURLRefused:
+        return jsonify({"error": "media URL refused"}), 400
+    except UnsupportedMediaType:
+        return jsonify({"error": "unsupported media type"}), 415
     except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    except FileNotFoundError as e:
-        return jsonify({"error": str(e)}), 404
-    except Exception as e:
+        # Generic 400 for caller-side errors. Do not echo internals.
+        logger.info("Sync transcription rejected: %s", e)
+        return jsonify({"error": "bad request"}), 400
+    except FileNotFoundError:
+        return jsonify({"error": "input file not found"}), 404
+    except Exception:
         logger.exception("Transcription failed")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "internal server error"}), 500
     finally:
         safe_remove(tmp_filepath)
 
 
 @transcribe_bp.route("/transcribe/stream", methods=["POST"])
+@require_api_key
 def transcribe_stream():
     """Stream segments as NDJSON: one JSON object per line.
 
@@ -195,12 +257,20 @@ def transcribe_stream():
         payload = _collect_payload()
         options = _parse_options(payload)
         tmp_filepath = _prepare_input_file(payload)
+    except MediaURLRefused:
+        safe_remove(tmp_filepath)
+        return jsonify({"error": "media URL refused"}), 400
+    except UnsupportedMediaType:
+        safe_remove(tmp_filepath)
+        return jsonify({"error": "unsupported media type"}), 415
     except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    except Exception as e:
+        safe_remove(tmp_filepath)
+        logger.info("Stream prepare rejected: %s", e)
+        return jsonify({"error": "bad request"}), 400
+    except Exception:
         safe_remove(tmp_filepath)
         logger.exception("Failed to prepare streaming transcription")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "internal server error"}), 500
 
     service = WhisperService.instance()
     path = tmp_filepath
@@ -230,10 +300,11 @@ def transcribe_stream():
                 },
                 ensure_ascii=False,
             ) + "\n"
-        except Exception as e:
+        except Exception:
             logger.exception("Streaming transcription failed")
             yield _json.dumps(
-                {"type": "error", "error": str(e)}, ensure_ascii=False
+                {"type": "error", "error": "internal server error"},
+                ensure_ascii=False,
             ) + "\n"
         finally:
             safe_remove(path)
@@ -242,6 +313,7 @@ def transcribe_stream():
 
 
 @transcribe_bp.route("/transcribe/async", methods=["POST"])
+@require_api_key
 def transcribe_async():
     """Enqueue a transcription and return a job id immediately.
 
@@ -255,13 +327,20 @@ def transcribe_async():
         options = _parse_options(payload)
         response_format = payload.get("response_format", "json")
         tmp_filepath = _prepare_input_file(payload)
+    except MediaURLRefused:
+        safe_remove(tmp_filepath)
+        return jsonify({"error": "media URL refused"}), 400
+    except UnsupportedMediaType:
+        safe_remove(tmp_filepath)
+        return jsonify({"error": "unsupported media type"}), 415
     except ValueError as e:
         safe_remove(tmp_filepath)
-        return jsonify({"error": str(e)}), 400
-    except Exception as e:
+        logger.info("Async prepare rejected: %s", e)
+        return jsonify({"error": "bad request"}), 400
+    except Exception:
         safe_remove(tmp_filepath)
         logger.exception("Failed to prepare async job")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "internal server error"}), 500
 
     service = WhisperService.instance()
     path = tmp_filepath  # captured in closure; cleaned after run() exits
@@ -289,10 +368,12 @@ def transcribe_async():
 
 
 @transcribe_bp.route("/jobs/<job_id>", methods=["GET"])
+@require_api_key
 def job_status(job_id: str):
     job = get_job_queue().get(job_id)
     if not job:
-        return jsonify({"error": "job not found"}), 404
+        # Always 404 on miss; never reveal whether the id ever existed.
+        return jsonify({"error": "not found"}), 404
 
     fmt = (request.args.get("response_format") or "json").lower()
     if (
@@ -311,23 +392,23 @@ def job_status(job_id: str):
     return jsonify(job.to_dict())
 
 
-@transcribe_bp.route("/jobs", methods=["GET"])
-def jobs_list():
-    return jsonify([j.to_dict() for j in get_job_queue().list_jobs()])
-
-
 @transcribe_bp.route("/health", methods=["GET"])
 def health():
+    """Liveness probe. Intentionally unauthenticated and minimal."""
     try:
-        svc = WhisperService.instance()
-        return jsonify(
-            {
-                "status": "ok",
-                "model": svc.model_name,
-                "device": svc.device,
-                "compute_type": svc.compute_type,
-            }
-        )
-    except Exception as e:
+        # Touch the singleton without forcing a load if it was lazy.
+        loaded = WhisperService._instance is not None
+        if loaded:
+            svc = WhisperService.instance()
+            return jsonify(
+                {
+                    "status": "ok",
+                    "model": svc.model_name,
+                    "device": svc.device,
+                    "compute_type": svc.compute_type,
+                }
+            )
+        return jsonify({"status": "ok", "model_loaded": False})
+    except Exception:
         logger.exception("Health check failed")
-        return jsonify({"status": "error", "error": str(e)}), 503
+        return jsonify({"status": "error"}), 503
