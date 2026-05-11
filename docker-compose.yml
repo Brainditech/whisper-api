@@ -2,10 +2,10 @@ services:
   whisper-api:
     build: .
     image: whisper-transcription-api:latest
-    container_name: whisper-api
+    container_name: voxify-whisper-api
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "9990:8000"
     environment:
       # REQUIRED. Override via .env or your secret manager — never commit a real key.
       API_KEY: ${API_KEY:?API_KEY must be set (see .env.example)}
