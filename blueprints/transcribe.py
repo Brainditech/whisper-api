@@ -25,6 +25,7 @@ from utils.auth import require_api_key
 from utils.formatters import to_plaintext, to_srt, to_vtt
 from utils.jobs import JobQueue
 from utils.media import MediaURLRefused, TEMP_PREFIX, download_to_temp, safe_remove
+from utils.transcription_backend import get_backend
 from utils.whisper_utils import TranscribeOptions, WhisperService
 
 logger = logging.getLogger(__name__)
@@ -246,7 +247,7 @@ def transcribe():
             options.language, options.vad_filter,
             options.condition_on_previous_text, options.beam_size, options.batched,
         )
-        result = WhisperService.instance().transcribe(tmp_filepath, options)
+        result = get_backend().transcribe(tmp_filepath, options)
         logger.info(
             "Sync transcription done: %d segments, duration=%s, lang=%s",
             len(result.get("segments", [])),
@@ -299,7 +300,7 @@ def transcribe_stream():
         logger.exception("Failed to prepare streaming transcription")
         return jsonify({"error": "internal server error"}), 500
 
-    service = WhisperService.instance()
+    service = get_backend()
     path = tmp_filepath
 
     def gen():
@@ -369,7 +370,7 @@ def transcribe_async():
         logger.exception("Failed to prepare async job")
         return jsonify({"error": "internal server error"}), 500
 
-    service = WhisperService.instance()
+    service = get_backend()
     path = tmp_filepath  # captured in closure; cleaned after run() exits
 
     def run(job):

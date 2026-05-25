@@ -121,11 +121,13 @@ def create_app() -> Flask:
         )
 
     if _env_bool("WHISPER_PRELOAD", False):
-        from utils.whisper_utils import WhisperService
+        from utils.transcription_backend import get_backend, get_backend_name
         try:
-            WhisperService.instance()
+            get_backend()
         except Exception as e:
-            logger.error("Failed to preload Whisper model: %s", e, exc_info=True)
+            logger.error(
+                "Failed to preload %s backend: %s", get_backend_name(), e, exc_info=True
+            )
 
     sweep_interval = int(os.environ.get("WHISPER_TEMP_SWEEP_INTERVAL_SEC", "900"))
     sweep_max_age = int(os.environ.get("WHISPER_TEMP_SWEEP_MAX_AGE_SEC", "3600"))
