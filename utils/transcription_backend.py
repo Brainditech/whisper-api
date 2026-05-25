@@ -42,8 +42,11 @@ def get_backend() -> TranscriptionBackend:
     if name == "cohere":
         from utils.cohere_utils import CohereService  # type: ignore
         return CohereService.instance()
+    if name == "parakeet":
+        from utils.parakeet_utils import ParakeetService  # type: ignore
+        return ParakeetService.instance()
     raise ValueError(
-        f"Unknown BACKEND={name!r}. Supported: 'whisper', 'cohere'."
+        f"Unknown BACKEND={name!r}. Supported: 'whisper', 'cohere', 'parakeet'."
     )
 
 

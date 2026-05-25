@@ -55,6 +55,10 @@ def _load_backend(name: str):
         mod = importlib.import_module("utils.cohere_utils")
         svc = mod.CohereService()
         return svc, svc.model_name
+    if name == "parakeet":
+        mod = importlib.import_module("utils.parakeet_utils")
+        svc = mod.ParakeetService()
+        return svc, svc.model_name
     raise ValueError(f"Unknown backend: {name}")
 
 
@@ -149,8 +153,8 @@ def main() -> int:
     ap.add_argument("--audio", required=True, help="Audio file to transcribe")
     ap.add_argument(
         "--backends",
-        default="whisper,cohere",
-        help="Comma-separated list of backends (default: whisper,cohere)",
+        default="whisper,cohere,parakeet",
+        help="Comma-separated list of backends (default: whisper,cohere,parakeet)",
     )
     ap.add_argument("--language", default=None, help="Language code (e.g. fr, en). Auto-detect if omitted.")
     ap.add_argument("--runs", type=int, default=1, help="Number of inference runs per backend (default: 1)")

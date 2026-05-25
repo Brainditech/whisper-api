@@ -59,6 +59,9 @@ services:
       COHERE_DTYPE: auto
       COHERE_DOWNLOAD_ROOT: /models
       COHERE_DEFAULT_LANGUAGE: fr
+      PARAKEET_DEVICE: auto
+      PARAKEET_DTYPE: auto
+      PARAKEET_DOWNLOAD_ROOT: /models
       HF_HOME: /models/hf-cache
       # Cohere's model is gated even though Apache 2.0 — you must accept
       # terms at https://huggingface.co/CohereLabs/cohere-transcribe-03-2026
