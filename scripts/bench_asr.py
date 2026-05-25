@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gc
 import importlib
 import os
 import statistics
@@ -55,6 +56,19 @@ def _load_backend(name: str):
         svc = mod.CohereService()
         return svc, svc.model_name
     raise ValueError(f"Unknown backend: {name}")
+
+
+def _free_cuda_mem() -> None:
+    """Best-effort: drop CUDA caches between backends so loading the second
+    model doesn't OOM on cards with tight VRAM (e.g. 8 GB laptops)."""
+    gc.collect()
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            torch.cuda.synchronize()
+    except Exception:
+        pass
 
 
 def _make_options(language: Optional[str]):
@@ -166,7 +180,9 @@ def main() -> int:
         try:
             row = bench_backend(name, audio_path, args.language, args.runs)
         except Exception as e:
+            import traceback
             print(f"  FAILED: {type(e).__name__}: {e}", file=sys.stderr)
+            traceback.print_exc()
             row = {
                 "backend": name, "model": "", "device": "", "compute_type": "",
                 "audio_duration_s": "", "load_s": "", "latency_median_s": "",
@@ -178,6 +194,8 @@ def main() -> int:
         rows.append(row)
         if row.get("text_full"):
             (text_dir / f"{name}.txt").write_text(row["text_full"], encoding="utf-8")
+        # Free CUDA memory before loading the next backend.
+        _free_cuda_mem()
 
     csv_path = Path(args.output)
     fieldnames = [

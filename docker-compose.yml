@@ -37,5 +37,40 @@ services:
               count: all
               capabilities: [gpu]
 
+  # One-shot benchmark runner. Not started by `docker compose up`.
+  # Usage:
+  #   docker compose --profile bench run --rm bench \
+  #     --audio /samples/your_sample.wav --backends whisper,cohere --language fr
+  # Place your audio in ./bench-samples/ (or override the volume below).
+  # CSV + per-backend text dumps land in ./bench-results/.
+  bench:
+    profiles: ["bench"]
+    build: .
+    image: whisper-transcription-api:latest
+    container_name: voxify-asr-bench
+    working_dir: /bench-results
+    entrypoint: ["python", "/app/scripts/bench_asr.py"]
+    environment:
+      WHISPER_MODEL: large-v3-turbo
+      WHISPER_DEVICE: auto
+      WHISPER_COMPUTE_TYPE: auto
+      WHISPER_DOWNLOAD_ROOT: /models
+      COHERE_DEVICE: auto
+      COHERE_DTYPE: auto
+      COHERE_DOWNLOAD_ROOT: /models
+      COHERE_DEFAULT_LANGUAGE: fr
+      HF_HOME: /models/hf-cache
+    volumes:
+      - whisper-models:/models
+      - ./bench-samples:/samples:ro
+      - ./bench-results:/bench-results
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
 volumes:
   whisper-models:

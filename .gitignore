@@ -11,3 +11,7 @@ service_account.json
 .env
 .env.*
 !.env.example
+
+# Local bench artifacts (samples + per-run results)
+/bench-samples/
+/bench-results/
