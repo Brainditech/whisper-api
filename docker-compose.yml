@@ -60,6 +60,11 @@ services:
       COHERE_DOWNLOAD_ROOT: /models
       COHERE_DEFAULT_LANGUAGE: fr
       HF_HOME: /models/hf-cache
+      # Cohere's model is gated even though Apache 2.0 — you must accept
+      # terms at https://huggingface.co/CohereLabs/cohere-transcribe-03-2026
+      # then provide a read-scope token (https://huggingface.co/settings/tokens)
+      # via the HF_TOKEN env var (e.g. in your .env file, never committed).
+      HF_TOKEN: ${HF_TOKEN:-}
     volumes:
       - whisper-models:/models
       - ./bench-samples:/samples:ro
