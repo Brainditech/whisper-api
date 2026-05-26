@@ -70,7 +70,7 @@ Key ones:
 | Var | Default | Notes |
 |-----|---------|-------|
 | `API_KEY` | — | **Required.** Long random string. All protected endpoints reject requests without it. |
-| `BACKEND` | `whisper` | `whisper` / `cohere` / `parakeet`. See *Switching backends* below. |
+| `BACKEND` | `cohere` | `whisper` / `cohere` / `parakeet`. See *Switching backends* below. |
 | `HF_TOKEN` | — | **Required when `BACKEND=cohere`** (gated HF repo). |
 | `WHISPER_MODEL` | `large-v3-turbo` | Or `large-v3` (best quality), `medium`, `small`, `distil-large-v3`, ... |
 | `WHISPER_DEVICE` | `auto` | `cuda` / `cpu` / `auto` |
@@ -96,8 +96,8 @@ is loaded at a time, so VRAM stays predictable.
 
 | Backend | Model | License | Approx VRAM | Speed (FR, GPU) | Notes |
 |---------|-------|---------|-------------|-----------------|-------|
-| `whisper` | `large-v3-turbo` (configurable) | MIT | ~3 GB | ~25× RTFx | Default. Best long-form recipe, VAD, segments + word timestamps. |
-| `cohere` | `CohereLabs/cohere-transcribe-03-2026` | Apache 2.0 | ~4.7 GB | ~6× RTFx | Best FR typography (spaces before `?`, colons). **Gated repo** — see below. |
+| `whisper` | `large-v3-turbo` (configurable) | MIT | ~3 GB | ~25× RTFx | Best long-form recipe, VAD, segments + word timestamps. Use when you need word timings. |
+| `cohere` | `CohereLabs/cohere-transcribe-03-2026` | Apache 2.0 | ~4.7 GB | ~6× RTFx | **Default.** Best FR typography (spaces before `?`, colons). **Gated repo** — see below. |
 | `parakeet` | `nvidia/parakeet-tdt-0.6b-v3` | CC-BY-4.0 | ~1.7 GB | ~60× RTFx | Fastest + smallest. Lighter punctuation, no per-segment timestamps. |
 
 Switch without rebuilding the image — compose recreates the container
