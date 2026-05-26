@@ -215,14 +215,21 @@ class CohereService:
             language=language,
         )
         audio_chunk_index = inputs.get("audio_chunk_index")
-        # Move tensors to the model's device. `inputs` is a BatchFeature
-        # (dict-like) with tensors and a non-tensor `audio_chunk_index`.
+        # Move tensors to the model's device AND cast float tensors to the
+        # model's dtype (bf16 on GPU). Integer/bool tensors keep their dtype:
+        # casting attention masks or token indices to bf16 would corrupt them.
+        # `inputs` is a BatchFeature (dict-like) — also carries non-tensor
+        # entries like `audio_chunk_index` which we leave untouched.
+        model_dtype = next(self.model.parameters()).dtype
         gen_inputs = {}
         for k, v in inputs.items():
-            if hasattr(v, "to"):
-                gen_inputs[k] = v.to(self.model.device)
-            else:
+            if not hasattr(v, "to"):
                 gen_inputs[k] = v
+                continue
+            v = v.to(self.model.device)
+            if v.is_floating_point():
+                v = v.to(model_dtype)
+            gen_inputs[k] = v
 
         with self._torch.inference_mode():
             outputs = self.model.generate(
