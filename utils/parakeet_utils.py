@@ -179,17 +179,26 @@ class ParakeetService:
         duration = float(len(audio)) / self.sampling_rate
 
         inputs = self.processor([audio], sampling_rate=self.sampling_rate)
-        # Move all tensors to model device + cast floats to model dtype in one go.
-        # BatchFeature has a .to() that accepts both args; if absent fall back.
-        if hasattr(inputs, "to"):
-            try:
-                inputs = inputs.to(self.model.device, dtype=self.model.dtype)
-            except TypeError:
-                inputs = inputs.to(self.model.device)
+        # Move tensors to the model's device AND cast float tensors to the
+        # model's dtype (bf16 on GPU). Integer/bool tensors keep their dtype:
+        # casting attention masks or token indices to bf16 would corrupt them.
+        # Same safety pattern as cohere_utils.py — BatchFeature.to(dtype=...)
+        # cannot be trusted to skip non-float tensors across transformers
+        # versions.
+        model_dtype = next(self.model.parameters()).dtype
+        gen_inputs = {}
+        for k, v in inputs.items():
+            if not hasattr(v, "to"):
+                gen_inputs[k] = v
+                continue
+            v = v.to(self.model.device)
+            if v.is_floating_point():
+                v = v.to(model_dtype)
+            gen_inputs[k] = v
 
         with self._torch.inference_mode():
             output = self.model.generate(
-                **inputs,
+                **gen_inputs,
                 return_dict_in_generate=True,
                 max_new_tokens=self.max_new_tokens,
             )
