@@ -9,8 +9,11 @@ services:
     environment:
       # REQUIRED. Override via .env or your secret manager — never commit a real key.
       API_KEY: ${API_KEY:?API_KEY must be set (see .env.example)}
-      # ASR backend selection: whisper (default) | cohere | parakeet
-      BACKEND: ${BACKEND:-whisper}
+      # ASR backend selection: whisper | cohere (default) | parakeet
+      # Cohere chosen as default after side-by-side Voixify testing —
+      # best French typography (spaces before `?`, colons) outweighs the
+      # latency penalty vs whisper/parakeet for subtitle production.
+      BACKEND: ${BACKEND:-cohere}
       # Required for BACKEND=cohere (gated HF repo). Ignored otherwise.
       HF_TOKEN: ${HF_TOKEN:-}
       WHISPER_MODEL: large-v3-turbo
