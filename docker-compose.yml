@@ -9,12 +9,24 @@ services:
     environment:
       # REQUIRED. Override via .env or your secret manager — never commit a real key.
       API_KEY: ${API_KEY:?API_KEY must be set (see .env.example)}
+      # ASR backend selection: whisper (default) | cohere | parakeet
+      BACKEND: ${BACKEND:-whisper}
+      # Required for BACKEND=cohere (gated HF repo). Ignored otherwise.
+      HF_TOKEN: ${HF_TOKEN:-}
       WHISPER_MODEL: large-v3-turbo
       WHISPER_DEVICE: auto
       WHISPER_COMPUTE_TYPE: auto
       WHISPER_PRELOAD: "0"
       WHISPER_BATCHED: "0"
       WHISPER_ASYNC_WORKERS: "1"
+      COHERE_DEVICE: auto
+      COHERE_DTYPE: auto
+      COHERE_DOWNLOAD_ROOT: /models
+      COHERE_DEFAULT_LANGUAGE: fr
+      PARAKEET_DEVICE: auto
+      PARAKEET_DTYPE: auto
+      PARAKEET_DOWNLOAD_ROOT: /models
+      HF_HOME: /models/hf-cache
       MAX_UPLOAD_MB: "2048"
       WHISPER_MAX_DOWNLOAD_SIZE_MB: "2048"
       WHISPER_DOWNLOAD_TIMEOUT: "600"
