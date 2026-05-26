@@ -121,13 +121,25 @@ class CohereService:
         if self.device == "cuda":
             load_kwargs["device_map"] = "auto"
 
-        self.processor = AutoProcessor.from_pretrained(
-            self.model_name,
-            cache_dir=self.download_root or None,
-        )
-        self.model = CohereAsrForConditionalGeneration.from_pretrained(
-            self.model_name, **load_kwargs
-        )
+        # Wrap the HF download in a sanitizing try/except. GatedRepoError
+        # and 401/403 responses can carry the token in their string repr —
+        # we refuse to let any of that leak into logs or HTTP responses.
+        try:
+            self.processor = AutoProcessor.from_pretrained(
+                self.model_name,
+                cache_dir=self.download_root or None,
+            )
+            self.model = CohereAsrForConditionalGeneration.from_pretrained(
+                self.model_name, **load_kwargs
+            )
+        except Exception as exc:
+            from utils.transcription_backend import sanitize_hf_error
+            logger.error("Cohere model load failed: %s", sanitize_hf_error(exc))
+            raise RuntimeError(
+                "Cohere model load failed. The repo is gated: accept the "
+                "terms at https://huggingface.co/" + self.model_name
+                + " and set HF_TOKEN with read access."
+            ) from None
         if self.device == "cpu":
             self.model = self.model.to("cpu")
         self.model.eval()

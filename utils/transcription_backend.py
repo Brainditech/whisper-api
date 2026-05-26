@@ -55,6 +55,22 @@ def get_backend_name() -> str:
     return _backend_name()
 
 
+def sanitize_hf_error(exc: BaseException) -> str:
+    """Best-effort redaction of `HF_TOKEN` from an exception's string form.
+
+    HuggingFace error classes occasionally embed the offending token (or a
+    request URL containing it) in their string repr. We never want that
+    value flushed to logs or HTTP responses — wrap any `from_pretrained()`
+    call in a try/except and pass the exception through this helper before
+    logging it.
+    """
+    text = f"{type(exc).__name__}: {exc}"
+    tok = (os.environ.get("HF_TOKEN") or "").strip()
+    if tok and len(tok) >= 8:
+        text = text.replace(tok, "***")
+    return text
+
+
 def get_loaded_backend_or_none():
     """Return the active backend singleton if it has been instantiated, else None.
 

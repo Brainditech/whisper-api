@@ -106,11 +106,22 @@ class ParakeetService:
         if self.device == "cuda":
             load_kwargs["device_map"] = "cuda"
 
-        self.processor = AutoProcessor.from_pretrained(
-            self.model_name,
-            cache_dir=self.download_root or None,
-        )
-        self.model = AutoModelForTDT.from_pretrained(self.model_name, **load_kwargs)
+        # Parakeet is not gated today, but wrap the load anyway so any
+        # future auth-related exception is sanitized before reaching logs.
+        try:
+            self.processor = AutoProcessor.from_pretrained(
+                self.model_name,
+                cache_dir=self.download_root or None,
+            )
+            self.model = AutoModelForTDT.from_pretrained(self.model_name, **load_kwargs)
+        except Exception as exc:
+            from utils.transcription_backend import sanitize_hf_error
+            logger.error("Parakeet model load failed: %s", sanitize_hf_error(exc))
+            raise RuntimeError(
+                "Parakeet model load failed. Check network access to "
+                "huggingface.co and that the model id is correct: "
+                + self.model_name
+            ) from None
         if self.device == "cpu":
             self.model = self.model.to("cpu")
         self.model.eval()
