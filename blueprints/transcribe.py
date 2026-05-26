@@ -25,8 +25,12 @@ from utils.auth import require_api_key
 from utils.formatters import to_plaintext, to_srt, to_vtt
 from utils.jobs import JobQueue
 from utils.media import MediaURLRefused, TEMP_PREFIX, download_to_temp, safe_remove
-from utils.transcription_backend import get_backend
-from utils.whisper_utils import TranscribeOptions, WhisperService
+from utils.transcription_backend import (
+    get_backend,
+    get_backend_name,
+    get_loaded_backend_or_none,
+)
+from utils.whisper_utils import TranscribeOptions
 
 logger = logging.getLogger(__name__)
 
@@ -426,21 +430,27 @@ def job_status(job_id: str):
 
 @transcribe_bp.route("/health", methods=["GET"])
 def health():
-    """Liveness probe. Intentionally unauthenticated and minimal."""
+    """Liveness probe. Intentionally unauthenticated and minimal.
+
+    Never triggers a model load — `get_loaded_backend_or_none()` only
+    inspects the singleton attribute, so /health stays snappy even when
+    `WHISPER_PRELOAD=0` and the model has not been touched yet.
+    """
     try:
-        # Touch the singleton without forcing a load if it was lazy.
-        loaded = WhisperService._instance is not None
-        if loaded:
-            svc = WhisperService.instance()
-            return jsonify(
-                {
-                    "status": "ok",
-                    "model": svc.model_name,
-                    "device": svc.device,
-                    "compute_type": svc.compute_type,
-                }
-            )
-        return jsonify({"status": "ok", "model_loaded": False})
+        backend = get_backend_name()
+        svc = get_loaded_backend_or_none()
+        if svc is None:
+            return jsonify({"status": "ok", "backend": backend, "model_loaded": False})
+        return jsonify(
+            {
+                "status": "ok",
+                "backend": backend,
+                "model": svc.model_name,
+                "device": svc.device,
+                "compute_type": svc.compute_type,
+                "model_loaded": True,
+            }
+        )
     except Exception:
         logger.exception("Health check failed")
         return jsonify({"status": "error"}), 503

@@ -53,3 +53,23 @@ def get_backend() -> TranscriptionBackend:
 def get_backend_name() -> str:
     """The currently-selected backend name (resolves env at call time)."""
     return _backend_name()
+
+
+def get_loaded_backend_or_none():
+    """Return the active backend singleton if it has been instantiated, else None.
+
+    Unlike `get_backend()`, this never triggers a model load. Use it from
+    liveness probes (`/health`) that must stay snappy and must not stall
+    on first hit waiting for multi-GB model weights to download.
+    """
+    name = _backend_name()
+    if name == "whisper":
+        from utils.whisper_utils import WhisperService
+        return WhisperService._instance
+    if name == "cohere":
+        from utils.cohere_utils import CohereService  # type: ignore
+        return CohereService._instance
+    if name == "parakeet":
+        from utils.parakeet_utils import ParakeetService  # type: ignore
+        return ParakeetService._instance
+    return None
