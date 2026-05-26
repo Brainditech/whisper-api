@@ -23,6 +23,10 @@ few minutes. This revision fixes that by adopting the modern long-form recipe:
 - **SRT / VTT / text** output formats, in addition to JSON.
 - **CUDA 12.4 + cuDNN 9** base image (required by faster-whisper 1.1+).
 - **Pinned dependencies**, healthcheck, model cache volume, env-driven config.
+- **Multi-backend ASR** — switch between `whisper` (default), `cohere`
+  (Cohere Transcribe 03-2026, best FR typography) and `parakeet`
+  (NVIDIA Parakeet TDT 0.6B v3, fastest) via the `BACKEND` env var.
+  Same HTTP contract for all three. See *Switching backends* below.
 
 The legacy `POST /transcribe` contract (`file` upload **or** `media_url`,
 returns `{transcription, metadata}`) is preserved — the JSON response just
@@ -66,6 +70,8 @@ Key ones:
 | Var | Default | Notes |
 |-----|---------|-------|
 | `API_KEY` | — | **Required.** Long random string. All protected endpoints reject requests without it. |
+| `BACKEND` | `whisper` | `whisper` / `cohere` / `parakeet`. See *Switching backends* below. |
+| `HF_TOKEN` | — | **Required when `BACKEND=cohere`** (gated HF repo). |
 | `WHISPER_MODEL` | `large-v3-turbo` | Or `large-v3` (best quality), `medium`, `small`, `distil-large-v3`, ... |
 | `WHISPER_DEVICE` | `auto` | `cuda` / `cpu` / `auto` |
 | `WHISPER_COMPUTE_TYPE` | `auto` | `float16` (GPU) / `int8` (CPU) / `int8_float16` |
@@ -81,6 +87,68 @@ Key ones:
 | `RATE_LIMIT_TRANSCRIBE` | `10 per minute` | Override for the heavy `/transcribe*` endpoints. |
 | `RATE_LIMIT_STORAGE_URI` | `memory://` | Use `redis://...` in multi-instance deployments. |
 | `WAITRESS_CHANNEL_TIMEOUT` | `3600` | Long-request safety net |
+
+## Switching backends
+
+The same HTTP contract is served by three ASR engines. Pick one per
+deployment via `BACKEND`. The factory is a singleton — one backend
+is loaded at a time, so VRAM stays predictable.
+
+| Backend | Model | License | Approx VRAM | Speed (FR, GPU) | Notes |
+|---------|-------|---------|-------------|-----------------|-------|
+| `whisper` | `large-v3-turbo` (configurable) | MIT | ~3 GB | ~25× RTFx | Default. Best long-form recipe, VAD, segments + word timestamps. |
+| `cohere` | `CohereLabs/cohere-transcribe-03-2026` | Apache 2.0 | ~4.7 GB | ~6× RTFx | Best FR typography (spaces before `?`, colons). **Gated repo** — see below. |
+| `parakeet` | `nvidia/parakeet-tdt-0.6b-v3` | CC-BY-4.0 | ~1.7 GB | ~60× RTFx | Fastest + smallest. Lighter punctuation, no per-segment timestamps. |
+
+Switch without rebuilding the image — compose recreates the container
+with the new env in ~3 seconds:
+
+```bash
+BACKEND=cohere   docker compose up -d --force-recreate whisper-api
+BACKEND=parakeet docker compose up -d --force-recreate whisper-api
+BACKEND=whisper  docker compose up -d --force-recreate whisper-api
+```
+
+The first request after a switch downloads the model into the
+`whisper-models` volume (~2–6 GB depending on backend) and pins it in
+VRAM. Subsequent requests run at full speed.
+
+`/health` reports the active backend and whether the model is loaded:
+
+```json
+{"status":"ok","backend":"cohere","model":"CohereLabs/cohere-transcribe-03-2026","device":"cuda","compute_type":"auto","model_loaded":true}
+```
+
+### Cohere is a gated repository
+
+Even though the weights are Apache 2.0, the HuggingFace mirror is gated.
+Before `BACKEND=cohere` can download anything, you must:
+
+1. Visit https://huggingface.co/CohereLabs/cohere-transcribe-03-2026 and
+   click *Agree and access repository* on a HuggingFace account.
+2. Generate a **read-scope** token at https://huggingface.co/settings/tokens.
+3. Set it as `HF_TOKEN=hf_...` in your `.env` file (never commit it).
+
+If `HF_TOKEN` is missing or the gate is not accepted, the container
+fails the model load with a generic message — auth errors are
+sanitized so the token never reaches logs or HTTP responses.
+
+### Benchmarking
+
+To compare the three backends on the same audio without committing to
+one in production:
+
+```bash
+docker compose --profile bench run --rm bench \
+  --audio /samples/your_sample.wav \
+  --backends whisper,cohere,parakeet \
+  --language fr \
+  --runs 2
+```
+
+Drop your audio in `bench-samples/`. Results land in
+`bench-results/bench_results.csv` and per-backend transcripts in
+`bench-results/bench_texts/`.
 
 ## Endpoints
 
