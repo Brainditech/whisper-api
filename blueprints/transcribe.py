@@ -57,14 +57,11 @@ def transcribe():
         # Transcription
         logger.info("Démarrage de la transcription...")
         with transcription_lock:
-            transcription = transcribe_audio_file(tmp_filepath)
+            result = transcribe_audio_file(tmp_filepath)
         logger.info("Transcription terminée avec succès.")
 
-        # Reponse simple, tu peux renvoyer metadata aussi
-        return jsonify({
-            "transcription": transcription,
-            "metadata": metadata
-        })
+        # `transcription` reste pour les anciens clients (Voixify, n8n)
+        return jsonify({**result, "transcription": result["text"], "metadata": metadata})
 
     except Exception as e:
         logger.error(f"Erreur lors de la transcription : {str(e)}", exc_info=True)
@@ -82,4 +79,5 @@ def transcribe():
 # ✅ Ajout de la route /health
 @transcribe_bp.route('/health', methods=['GET'])
 def health():
-    return jsonify({"status": "ok"}), 200
+    from utils.whisper_utils import MODEL_NAME, device
+    return jsonify({"status": "ok", "model_loaded": True, "model": MODEL_NAME, "device": device}), 200
